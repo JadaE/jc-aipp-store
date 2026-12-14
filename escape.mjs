@@ -51,7 +51,6 @@ export function findSymlinks(dir) {
   };
   if (fs.lstatSync(dir).isSymbolicLink()) found.push('.'); else walk(dir);
   return found;
-  return p;
 }
 
 // An https URL: parseable, no credentials, no whitespace, backslash or control characters. Returns the HTML-escaped URL.
