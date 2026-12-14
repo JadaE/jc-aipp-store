@@ -2,12 +2,14 @@ import crypto from 'node:crypto';
 // Tests: data validation, internal links/images, external-link allowlist, secret scan, HTML + a11y checks.
 // Run after `node build.mjs`. Optional tools (html-validate, axe-core + playwright-core + Chrome) are skipped if missing.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execSync, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { resolveSiteUrl } from './siteurl.mjs';
 import { SECRET_PATTERNS, HERE_NOW_ALLOW, hereNowAllowed } from './tools/scans.mjs';
 import { resolveFrontOfficeEmail, frontOfficeReady } from './tools/edit-requests.mjs';
+import { esc as escHtml, safeSegment, safeRelPath, safeHttps, repoUrl as safeRepoUrl, githubUserUrl, CSP } from './escape.mjs';
 
 const root = path.dirname(new URL(import.meta.url).pathname);
 const dist = path.join(root, 'dist');
@@ -336,6 +338,140 @@ for (const f of files) {
 for (const f of htmlFiles) if (/small apps|open skies/i.test(fs.readFileSync(f, 'utf8'))) { hits++; fail(`${path.relative(dist, f)}: old hero copy`); }
 if (!hits) ok(`${files.length} files clean${localValues.length ? ` (also checked ${localValues.length} config.local.json values)` : ' (no config.local.json present)'}`);
 
+// 3b. escaping and Content-Security-Policy (JC-422)
+section('escaping and Content-Security-Policy');
+{
+  const before = failed;
+  const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+  // helpers: bad values throw, good values pass
+  const badSeg = ['', '.', '..', 'foo/bar', 'foo"onclick', 'foo?bar', '../x', 'a b', 'a\\b', 'x>y'];
+  const goodSeg = ['jc-aipp-store', 'Some_Repo.v2', site.githubOwner];
+  const badPaths = ['', 'javascript:alert(1)', 'JAVASCRIPT:alert(1)', 'data:text/html,x', '//evil.example/app', '/etc/passwd', '../etc/passwd', 'assets/../../etc/passwd', 'assets\\x', 'assets/./x.png', 'assets//x.png', 'a.png?x=1', 'a.png#x', 'assets/x.webp"><script>alert(1)<\/script>', 'x" onerror="alert(1)', 'assets/dir/'];
+  const goodPaths = ['assets/apps/x/icon.webp', 'css/style.css', 'index.html', 'js/theme-boot.js'];
+  const badUrls = ['javascript:alert(1)', 'JAVASCRIPT:alert(1)', 'javascript:alert(1)//https://github.com/x/y', 'data:text/html,<script>alert(1)<\/script>', 'vbscript:x', 'file:///etc/passwd', 'http://evil.example/', '//evil.example/app', 'https://user:pw@evil.example/', 'https://evil.example/a b', 'https://evil.example/\\x', ' https://evil.example/', 'https://', '', 'not a url'];
+  const goodUrls = [{ in: 'https://github.com/' + site.githubOwner + '/x/releases/download/v1.0.0/x.apk', out: 'https://github.com/' + site.githubOwner + '/x/releases/download/v1.0.0/x.apk' }, { in: 'https://example.org/?a=1&b=2', out: 'https://example.org/?a=1&amp;b=2' }];
+  const helperBad = [...badSeg.filter((s) => throws(() => safeSegment(s)) === false), ...badPaths.filter((p) => throws(() => safeRelPath(p)) === false), ...badUrls.filter((u) => throws(() => safeHttps(u)) === false)];
+  const helperGood = goodSeg.every((s) => safeSegment(s) === s) && goodPaths.every((p) => safeRelPath(p) === p) && goodUrls.every((u) => safeHttps(u.in) === u.out);
+  if (helperBad.length) fail('escape.mjs accepted bad values: ' + JSON.stringify(helperBad));
+  else if (!helperGood) fail('escape.mjs rejected a good value');
+  else if (!throws(() => safeRepoUrl(site.githubOwner, 'a/b')) || !throws(() => githubUserUrl('x"y')) || safeRepoUrl(site.githubOwner, 'r') !== 'https://github.com/' + site.githubOwner + '/r') fail('repoUrl / githubUserUrl guards misfired');
+  else if (escHtml('<a href="x" onclick=\'y\'>&') !== '&lt;a href=&quot;x&quot; onclick=&#39;y&#39;&gt;&amp;') fail('esc() does not escape & < > " \'');
+  else ok('escape helpers: ' + (badSeg.length + badPaths.length + badUrls.length) + ' bad segments/paths/URLs throw; good ones pass; esc covers & < > " \'');
+
+  // build fixtures: copy the builder into a temp dir, mutate data, build with the same code
+  const mk = (mutate) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aipp-esc-'));
+    for (const f of ['build.mjs', 'escape.mjs', 'siteurl.mjs', 'package.json']) fs.copyFileSync(path.join(root, f), path.join(dir, f));
+    fs.cpSync(path.join(root, 'tools'), path.join(dir, 'tools'), { recursive: true });
+    fs.cpSync(path.join(root, 'data'), path.join(dir, 'data'), { recursive: true });
+    fs.cpSync(path.join(root, 'static'), path.join(dir, 'static'), { recursive: true }); // a real copy: the builder copies static/ into OUT_DIR, and a symlink would send those writes into the repo
+    const sj = JSON.parse(fs.readFileSync(path.join(dir, 'data/site.json'), 'utf8'));
+    const aj = JSON.parse(fs.readFileSync(path.join(dir, 'data/apps.json'), 'utf8'));
+    mutate(aj.apps, sj);
+    fs.writeFileSync(path.join(dir, 'data/site.json'), JSON.stringify(sj));
+    fs.writeFileSync(path.join(dir, 'data/apps.json'), JSON.stringify(aj));
+    const r = spawnSync(process.execPath, ['build.mjs'], { cwd: dir, encoding: 'utf8', env: { ...process.env, SITE_URL: 'https://example.invalid', OUT_DIR: path.join(dir, 'out') } });
+    return { dir, r, out: path.join(dir, 'out') };
+  };
+  const rmDir = (d) => fs.rmSync(d, { recursive: true, force: true });
+  const webApp = (apps) => apps.find((a) => a.platforms.includes('web') && a.links.openWeb) || apps[0];
+  const cases = {
+    'icon.src is a javascript: URL': (a) => { a[0].icon.src = 'javascript:alert(1)'; },
+    'icon.src breaks out of the attribute': (a) => { a[0].icon.src = 'x" onerror="alert(1)'; },
+    'icon.src traverses out of static/': (a) => { a[0].icon.src = '../package.json'; },
+    'icon.src is protocol-relative': (a) => { a[0].icon.src = '//evil.example/i.png'; },
+    'screenshot src has ..': (a) => { a[0].screenshots[0].src = 'assets/../../package.json'; },
+    'screenshot src is a data: URL': (a) => { a[0].screenshots[0].src = 'data:image/svg+xml,<svg onload=alert(1)>'; },
+    'screenshot src file does not exist': (a) => { a[0].screenshots[0].src = 'assets/apps/nope.webp'; },
+    'repo has a slash': (a) => { a[0].repo = 'x/../../evil'; },
+    'repo has a quote': (a) => { a[0].repo = 'x"onclick="alert(1)'; },
+    'app id has a slash': (a) => { a[0].id = 'x/../y'; },
+    'githubOwner has a quote': (a, s) => { s.githubOwner = 'x"><script>alert(1)<\/script>'; },
+    'lang breaks out of the attribute': (a, s) => { s.lang = 'en" onload="alert(1)'; },
+    'logo path traverses': (a, s) => { s.logo.dark = '../package.json'; },
+    'update date is not a date': (a) => { a[0].updates[0].date = '2026-01-01" onclick="alert(1)'; },
+    'platform is not a known platform': (a) => { a[0].platforms = ['android" onclick="x']; },
+    'download URL is javascript:': (a) => { const x = a.find((v) => v.links.download); x.links.download.url = 'javascript:alert(1)'; },
+    'download URL is http:': (a) => { const x = a.find((v) => v.links.download); x.links.download.url = 'http://evil.example/x.apk'; },
+    'openWeb URL is javascript:': (a) => { const x = webApp(a); x.links.openWeb = 'javascript:alert(1)'; },
+    'iosAppStore URL is data:': (a) => { a[0].links.iosAppStore = 'data:text/html,<script>alert(1)<\/script>'; },
+  };
+  const notStopped = [];
+  for (const [name, mutate] of Object.entries(cases)) {
+    const f = mk(mutate);
+    if (f.r.status === 0 || fs.existsSync(path.join(f.out, 'index.html'))) notStopped.push(name);
+    rmDir(f.dir);
+  }
+  if (notStopped.length) fail('build did not stop for: ' + notStopped.join('; '));
+  else ok('build stops (non-zero, no pages written) for ' + Object.keys(cases).length + ' hostile data values: javascript:/data:/http: URLs, quote break-outs, .., //, bad repo/id/owner/lang/date/platform');
+
+  // hostile text is escaped everywhere it is shown, including alt text, JSON-LD and the edit link
+  const PAYLOAD = '<img src=x onerror=alert(1)>"\'&<\/script><script>alert(2)<\/script>';
+  const f = mk((a, s) => {
+    const x = a[0];
+    x.name = 'N' + PAYLOAD; x.summary = 'S' + PAYLOAD; x.about = ['A' + PAYLOAD]; x.technical = ['T' + PAYLOAD];
+    x.icon.alt = 'I' + PAYLOAD; x.screenshots[0].alt = 'SH' + PAYLOAD; x.builtWith = 'B' + PAYLOAD;
+    x.updates = [{ version: 'V' + PAYLOAD, notes: ['U' + PAYLOAD] }]; x.platformNotes = { android: 'P' + PAYLOAD };
+    s.footer = 'F' + PAYLOAD; s.disclaimer = 'D' + PAYLOAD; s.hero.lead = 'H' + PAYLOAD;
+  });
+  if (f.r.status !== 0) fail('fixture with hostile TEXT should still build: ' + (f.r.stderr || '').slice(0, 200));
+  else {
+    const escP = escHtml(PAYLOAD);
+    const htmls = walk(f.out).filter((p) => p.endsWith('.html')).map((p) => [path.relative(f.out, p), fs.readFileSync(p, 'utf8')]);
+    const problems = [];
+    for (const [rel, h] of htmls) {
+      const noLd = h.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/g, '');
+      if (/<img src=x|<script>alert|onerror=alert/.test(noLd.replace(/&lt;img src=x onerror=alert\(1\)&gt;/g, ''))) problems.push(rel + ': raw payload in HTML');
+      for (const m of h.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)) { if (m[1].includes('<')) problems.push(rel + ': JSON-LD has a raw <'); try { JSON.parse(m[1]); } catch { problems.push(rel + ': JSON-LD does not parse'); } }
+    }
+    const app0 = htmls.find(([rel]) => rel === 'apps/' + JSON.parse(fs.readFileSync(path.join(f.dir, 'data/apps.json'), 'utf8')).apps[0].id + '/index.html')[1];
+    const home0 = htmls.find(([rel]) => rel === 'index.html')[1];
+    for (const [label, h, s] of [['app name', app0, 'N' + PAYLOAD], ['summary', app0, 'S' + PAYLOAD], ['about', app0, 'A' + PAYLOAD], ['technical', app0, 'T' + PAYLOAD], ['update notes', app0, 'U' + PAYLOAD], ['footer', app0, 'F' + PAYLOAD], ['card name', home0, 'N' + PAYLOAD], ['hero', home0, 'H' + PAYLOAD]])
+      if (!h.includes(escHtml(s))) problems.push(label + ' not shown in escaped form');
+    if (!app0.includes('alt="' + escHtml('I' + PAYLOAD) + '"') || !app0.includes('alt="' + escHtml('SH' + PAYLOAD) + '"')) problems.push('alt text not attribute-escaped');
+    if (problems.length) fail('escaping: ' + problems.join('; '));
+    else ok('hostile <img onerror>, quotes, & and <\/script> in names, summaries, about, notes, alt text, footer and hero come out escaped; JSON-LD stays valid with no raw <');
+  }
+  rmDir(f.dir);
+
+  // every built page: CSP meta first, no inline scripts, no inline styles or handlers, only safe URL schemes
+  const csp = ('<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="' + escHtml(CSP) + '">\n');
+  const cspBad = [];
+  if (/unsafe-|\*|data:|http:/.test(CSP) || !/default-src 'none'/.test(CSP) || !/script-src 'self'(;|$)/.test(CSP) || !/object-src 'none'/.test(CSP) || !/base-uri 'none'/.test(CSP) || !/form-action 'self'/.test(CSP) || !/connect-src 'self'/.test(CSP)) cspBad.push('policy text is too loose or missing a required directive');
+  for (const f2 of htmlFiles) {
+    const h = fs.readFileSync(f2, 'utf8'), rf = path.relative(dist, f2);
+    if (!h.includes(csp)) cspBad.push(rf + ': CSP meta missing or not right after charset');
+    if ((h.match(/http-equiv="Content-Security-Policy"/g) || []).length !== 1) cspBad.push(rf + ': need exactly one CSP meta');
+    for (const m of h.matchAll(/<script\b([^>]*)>/g)) if (!/\bsrc="[^"]+"/.test(m[1]) && !/type="application\/ld\+json"/.test(m[1])) cspBad.push(rf + ': inline script');
+    if (/<script\b(?![^>]*\bsrc=)(?![^>]*ld\+json)/.test(h)) cspBad.push(rf + ': inline script');
+    if (/<style\b|\sstyle=|\son[a-z]+=|<base\b|<iframe|<object|<embed|http-equiv="refresh"/i.test(h)) cspBad.push(rf + ': inline style, event handler, base, frame or refresh');
+    for (const m of h.matchAll(/\s(?:href|src|action)="([^"]*)"/g)) {
+      const u = m[1].replace(/&amp;/g, '&');
+      if (/^\s*(javascript|data|vbscript|file|blob):/i.test(u) || /^\/\//.test(u) || /^http:/i.test(u)) cspBad.push(rf + ': unsafe URL ' + u.slice(0, 60));
+      else if (/^[a-z][a-z0-9+.-]*:/i.test(u) && !/^(https|mailto):/i.test(u)) cspBad.push(rf + ': unexpected URL scheme ' + u.slice(0, 60));
+    }
+    if (/src="[^"]*theme-boot\.js\?v=[0-9a-f]{10}"/.test(h) === false) cspBad.push(rf + ': theme-boot.js missing');
+    else if (h.indexOf('theme-boot.js') > h.indexOf('<title>')) cspBad.push(rf + ': theme-boot.js must load in the head before the title');
+  }
+  if (!fs.existsSync(path.join(root, 'static/js/theme-boot.js'))) cspBad.push('static/js/theme-boot.js missing');
+  if (cspBad.length) fail('CSP: ' + cspBad.slice(0, 8).join('; '));
+  else ok('CSP meta right after charset on all ' + htmlFiles.length + ' pages (incl. /submit/); no inline scripts (JSON-LD aside), styles or handlers; only https:, mailto: or relative URLs; theme boot is a file in the head');
+  if (failed === before) ok('escaping and CSP checks done');
+}
+
+// 3c. no per-submission wake (P3-2): store tooling stays batched and manual
+section('submissions stay batched and manual (no wake)');
+{
+  // tools/scans.mjs is skipped: it lists agent-tool names as injection-detection patterns, it never calls them
+  const files3 = ['build.mjs', ...fs.readdirSync(path.join(root, 'tools')).filter((n) => /\.(mjs|gs)$/.test(n) && n !== 'scans.mjs').map((n) => 'tools/' + n), ...fs.readdirSync(path.join(root, 'scripts')).map((n) => 'scripts/' + n), ...fs.readdirSync(path.join(root, 'static/js')).map((n) => 'static/js/' + n)];
+  const WAKE = /SendToAgent|send_to_agent|sendToAgent|wakeAgent|wake[_ -]?(?:up|bot|agent)|webhooks?\b|hooks\.slack\.com|discord(?:app)?\.com\/api|slack\.com\/api|api\.telegram\.org|MailApp|GmailApp|\.sendMail\(|sendEmail\(|\bnotify\(/i;
+  const hits3 = files3.filter((f2) => WAKE.test(fs.readFileSync(path.join(root, f2), 'utf8')));
+  const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+  if (hits3.length) fail('store tooling must not push a notification or wake a bot per submission: ' + hits3.join(', '));
+  else if (!/No bot is woken per submission/.test(readme)) fail('README must keep the "No bot is woken per submission" rule');
+  else ok(files3.length + ' tooling, script and page files have no webhook, chat, mail or agent-wake calls; README states the batched, manual rule');
+}
+
 // 4. HTML validation
 section('HTML validation');
 const hv = path.join(root, 'node_modules/.bin/html-validate');
@@ -356,7 +492,7 @@ else {
     for (const f of htmlFiles) {
       const page = await browser.newPage({ viewport: vp });
       await page.goto(pathToFileURL(f).href);
-      await page.addScriptTag({ path: axePath });
+      await page.evaluate(fs.readFileSync(axePath, 'utf8')); // evaluate, not addScriptTag: the pages' CSP blocks injected inline scripts
       for (const theme of ['dark', 'light']) {
         await page.evaluate((t) => { if (t === 'light') document.documentElement.setAttribute('data-theme', 'light'); else document.documentElement.removeAttribute('data-theme'); }, theme);
         const res = await page.evaluate(async () => await window.axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'] } }));
@@ -435,6 +571,25 @@ else {
       else ok(`${dev} ${t}: home shows the ${t} Lite lockup at ${Math.round(lv[0][1])}px`);
     }
     await mctx.close();
+  }
+  // CSP enforced in a real browser: no violations on any page, scripts still work, injected inline script is blocked
+  {
+    const viol = []; let injected = null;
+    for (const f2 of htmlFiles) {
+      const cp = await browser.newPage();
+      cp.on('console', (m) => { if (/Content Security Policy|Refused to/i.test(m.text())) viol.push(path.relative(dist, f2) + ': ' + m.text().slice(0, 120)); });
+      cp.on('pageerror', (e) => viol.push(path.relative(dist, f2) + ': page error ' + e.message.slice(0, 100)));
+      await cp.goto(pathToFileURL(f2).href);
+      await cp.waitForLoadState('load');
+      await cp.close();
+    }
+    const ip = await browser.newPage(); // separate page: its own (expected) violation is not counted above
+    await ip.goto(pathToFileURL(path.join(dist, 'index.html')).href);
+    injected = await ip.evaluate(() => { const s = document.createElement('script'); s.textContent = 'window.__injected = 1'; document.head.appendChild(s); return window.__injected || 0; });
+    await ip.close();
+    if (viol.length) fail('CSP violations in the browser: ' + viol.slice(0, 4).join(' | '));
+    else if (injected !== 0) fail('an injected inline script ran despite the CSP');
+    else ok('real browser: zero CSP violations on ' + htmlFiles.length + ' pages (theme, filters and form scripts load as files); an injected inline script is blocked');
   }
   await browser.close();
 }

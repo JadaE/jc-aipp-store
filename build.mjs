@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resolveSiteUrl } from './siteurl.mjs';
 import { resolveFrontOfficeEmail, editRequestPanel } from './tools/edit-requests.mjs';
+import { esc, attr, safeSegment, safeRelPath, safeStaticPath, safeHttps, githubUserUrl, repoUrl as repoHref, CSP } from './escape.mjs';
 import { FIELDS, COLLECTION, FORM_VERSION, RECORD_MAX_BYTES, PLATFORMS as SUBMIT_PLATFORMS, manifest as siteDataManifest } from './tools/submission-schema.mjs';
 
 const root = path.dirname(new URL(import.meta.url).pathname);
@@ -14,15 +15,31 @@ const { apps } = JSON.parse(fs.readFileSync(path.join(root, 'data/apps.json'), '
 
 const PLATFORMS = { android: 'Android', ios: 'iOS', windows: 'Windows', macos: 'macOS', web: 'Web' };
 const FILTERS = ['all', 'android', 'ios', 'windows', 'macos', 'web'];
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const { url: base, source: siteUrlSource } = resolveSiteUrl(root, site);
-const repoUrl = (a) => `https://github.com/${site.githubOwner}/${a.repo}`;
+const repoUrl = (a) => repoHref(site.githubOwner, a.repo); // validated and HTML-escaped
 const known = (v) => v && v !== 'Unknown';
+
+// Validate every data value that ends up in an attribute, href or src BEFORE any page is written (JC-422).
+// A bad value stops the build with an error; it never reaches the HTML.
+{
+  safeSegment(site.githubOwner, 'site.githubOwner'); safeSegment(site.lang, 'site.lang');
+  for (const k of ['dark', 'light', 'tileDark', 'tileLight']) safeStaticPath(root, site.logo[k], `site.logo.${k}`);
+  for (const k of ['width', 'height']) if (!Number.isInteger(site.logo[k])) throw new Error(`unsafe site.logo.${k}`);
+  const dims = (img, w) => { for (const k of ['width', 'height']) if (!Number.isInteger(img[k]) || img[k] < 1) throw new Error(`unsafe ${w}.${k}`); };
+  for (const a of apps) {
+    safeSegment(a.id, 'app id'); safeSegment(a.repo, `${a.id} repo`);
+    safeStaticPath(root, a.icon.src, `${a.id} icon.src`);
+    for (const sh of a.screenshots) { safeStaticPath(root, sh.src, `${a.id} screenshot src`); dims(sh, `${a.id} screenshot`); }
+    for (const p of a.platforms) if (!Object.hasOwn(PLATFORMS, p)) throw new Error(`unsafe ${a.id} platform: ${JSON.stringify(p)}`);
+    for (const p of Object.keys(a.platformNotes || {})) if (!Object.hasOwn(PLATFORMS, p)) throw new Error(`unsafe ${a.id} platformNotes key: ${JSON.stringify(p)}`);
+    for (const u of a.updates) if (u.date && !/^\d{4}-\d{2}-\d{2}$/.test(u.date)) throw new Error(`unsafe ${a.id} update date: ${JSON.stringify(u.date)}`);
+  }
+}
 
 // Header brand: swappable logo (dark + light variant) and a separate "Lite" label.
 // Cache-busting: asset URLs carry a short content hash, so phones never pair new HTML with stale CSS/JS.
 const assetHash = (f) => crypto.createHash('sha256').update(fs.readFileSync(path.join(root, 'static', f))).digest('hex').slice(0, 10);
-const asset = (rel, f) => `${rel}${f}?v=${assetHash(f)}`;
+const asset = (rel, f) => esc(`${rel}${safeRelPath(f, 'asset')}?v=${assetHash(f)}`);
 
 function logo(rel) {
   // Header: main tile mark (28px, decorative) plus the visible name words. CSS picks dark/light by theme.
@@ -41,11 +58,12 @@ function lockup(rel) {
 function page({ title, description, rel, canonicalPath, body, jsonLd, ogImage = 'og-image.png', scripts = '', noindex = false }) {
   const canonical = `${base}/${canonicalPath}`;
   return `<!DOCTYPE html>
-<html lang="${site.lang}">
+<html lang="${attr(site.lang)}">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="${esc(CSP)}">
 <meta name="viewport" content="width=device-width, initial-scale=1">${noindex ? '\n<meta name="robots" content="noindex">' : ''}
-<script>try{if(localStorage.getItem("aipp-theme")==="light")document.documentElement.setAttribute("data-theme","light")}catch(e){}</script>
+<script src="${asset(rel, 'js/theme-boot.js')}"></script>
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
 <link rel="canonical" href="${esc(canonical)}">
@@ -96,11 +114,11 @@ const openIcon = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.75 2h3
 const wip = (a) => a.underConstruction ? ' <span class="wip">Under construction</span>' : '';
 const badges = (a) => a.platforms.map((p) => `<span class="badge ${p}">${PLATFORMS[p]}</span>`).join('');
 const iconImg = (a, rel, size, eager = false) =>
-  `<img src="${rel}${a.icon.src}" alt="${esc(a.icon.alt)}" width="${size}" height="${size}"${eager ? '' : ' loading="lazy"'} decoding="async">`;
+  `<img src="${esc(rel + a.icon.src)}" alt="${esc(a.icon.alt)}" width="${size}" height="${size}"${eager ? '' : ' loading="lazy"'} decoding="async">`;
 
 // ---- home
-const cards = apps.map((a) => `  <li class="card" data-platforms="${a.platforms.join(' ')}">
-    <div class="card-head">${iconImg(a, '', 64)}<h2><a href="apps/${a.id}/index.html">${esc(a.name)}</a>${wip(a)}</h2></div>
+const cards = apps.map((a) => `  <li class="card" data-platforms="${esc(a.platforms.join(' '))}">
+    <div class="card-head">${iconImg(a, '', 64)}<h2><a href="apps/${esc(a.id)}/index.html">${esc(a.name)}</a>${wip(a)}</h2></div>
     <p>${esc(a.summary)}</p>
     <div class="meta">${badges(a)}<span class="version">${known(a.version) ? 'v' + esc(a.version) : 'Version unknown'}</span></div>
   </li>`).join('\n');
@@ -138,11 +156,11 @@ function appPage(a) {
   // Gallery: keyboard-focusable, horizontally scrolling list; alt text only, no captions or how-to text.
   const shots = a.screenshots.length
     ? `<ul class="gallery" tabindex="0" aria-label="${esc(a.name)} screenshots">
-${a.screenshots.map((s, i) => `  <li class="${s.width > s.height ? 'wide' : 'tall'}"><a href="${rel}${s.src}"><img src="${rel}${s.src}" alt="${esc(s.alt)}" width="${s.width}" height="${s.height}" loading="${i ? 'lazy' : 'eager'}" decoding="async"></a></li>`).join('\n')}
+${a.screenshots.map((s, i) => `  <li class="${s.width > s.height ? 'wide' : 'tall'}"><a href="${esc(rel + s.src)}"><img src="${esc(rel + s.src)}" alt="${esc(s.alt)}" width="${s.width}" height="${s.height}" loading="${i ? 'lazy' : 'eager'}" decoding="async"></a></li>`).join('\n')}
 </ul>`
     : `<div class="shot-placeholder" role="note"><p><strong>Screenshots coming soon.</strong></p></div>`;
   const updates = a.updates.length
-    ? a.updates.slice(0, 1).map((u) => `<h3>Version ${esc(u.version)}${u.date ? ` <span class="upd-date">(<time datetime="${u.date}">${new Date(u.date + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}</time>)</span>` : ''}</h3><ul>${u.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>`).join('')
+    ? a.updates.slice(0, 1).map((u) => `<h3>Version ${esc(u.version)}${u.date ? ` <span class="upd-date">(<time datetime="${esc(u.date)}">${new Date(u.date + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}</time>)</span>` : ''}</h3><ul>${u.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>`).join('')
     : '<p>No release notes published yet.</p>';
   const notes = Object.entries(a.platformNotes || {}).map(([p, n]) => `<li><strong>${PLATFORMS[p]}:</strong> ${esc(n)}</li>`).join('');
   const iosNote = a.platforms.includes('ios') ? '' : a.platforms.includes('web')
@@ -150,12 +168,12 @@ ${a.screenshots.map((s, i) => `  <li class="${s.width > s.height ? 'wide' : 'tal
   const ld = {
     '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: a.name, description: a.summary,
     applicationCategory: a.category, operatingSystem: a.platforms.map((p) => PLATFORMS[p]).join(', '),
-    url: `${base}/apps/${a.id}/`, image: `${base}/${a.icon.src}`, sameAs: [repo],
+    url: `${base}/apps/${a.id}/`, image: `${base}/${a.icon.src}`, sameAs: [repoHref(site.githubOwner, a.repo)],
     author: { '@type': 'Person', name: site.githubOwner, url: `https://github.com/${site.githubOwner}` },
   };
   if (known(a.version)) ld.softwareVersion = a.version;
-  if (dl) ld.downloadUrl = dl.url;
-  if (a.links.iosAppStore) ld.installUrl = a.links.iosAppStore;
+  if (dl) { safeHttps(dl.url, `${a.id} download url`); ld.downloadUrl = dl.url; }
+  if (a.links.iosAppStore) { safeHttps(a.links.iosAppStore, `${a.id} iosAppStore`); ld.installUrl = a.links.iosAppStore; }
   const dlIcon = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.75 14A1.75 1.75 0 0 1 1 12.25v-2.5a.75.75 0 0 1 1.5 0v2.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25v-2.5a.75.75 0 0 1 1.5 0v2.5A1.75 1.75 0 0 1 13.25 14ZM7.25 7.689V2a.75.75 0 0 1 1.5 0v5.689l1.97-1.969a.749.749 0 1 1 1.06 1.06l-3.25 3.25a.749.749 0 0 1-1.06 0L4.22 6.78a.749.749 0 1 1 1.06-1.06l1.97 1.969Z"/></svg>';
   const gh = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.25a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Zm0 2.122a2.25 2.25 0 1 0-1.5 0v.878A2.25 2.25 0 0 0 5.75 8.5h1.5v2.128a2.251 2.251 0 1 0 1.5 0V8.5h1.5a2.25 2.25 0 0 0 2.25-2.25v-.878a2.25 2.25 0 1 0-1.5 0v.878a.75.75 0 0 1-.75.75h-4.5A.75.75 0 0 1 5 6.25v-.878Zm3.75 7.378a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Zm3-8.75a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5Z"/></svg>';
   return page({
@@ -167,13 +185,13 @@ ${a.screenshots.map((s, i) => `  <li class="${s.width > s.height ? 'wide' : 'tal
     body: `<nav class="crumbs" aria-label="Breadcrumb"><a href="${rel}index.html">All apps</a> <span aria-hidden="true">/</span> <span aria-current="page">${esc(a.name)}</span></nav>
 <section class="app-hero" aria-labelledby="app-title">
   ${iconImg(a, rel, 96, true)}
-  <div><h1 id="app-title">${esc(a.name)}${wip(a)}</h1><p>${esc(a.summary)}</p><p class="author">By <a href="https://github.com/${esc(site.githubOwner)}">${esc(site.githubOwner)}</a></p></div>
+  <div><h1 id="app-title">${esc(a.name)}${wip(a)}</h1><p>${esc(a.summary)}</p><p class="author">By <a href="${githubUserUrl(site.githubOwner)}">${esc(site.githubOwner)}</a></p></div>
 </section>
 <div class="actions${openWeb(a) ? ' has-open' : ''}" role="group" aria-label="Get ${esc(a.name)}">
-  ${openWeb(a) ? `<a class="btn action open" href="${esc(openWeb(a))}" target="_blank" rel="noopener" aria-label="Open ${esc(a.name)} web app (opens in a new tab)">${openIcon}Open</a>` : ''}
-  ${dl ? `<a class="btn action dl" href="${esc(dl.url)}">${dlIcon}${/^Download /.test(dl.label) ? `<span>Download<span class="more"> ${esc(dl.label.slice(9))}</span></span>` : esc(dl.label)}</a>` : ''}
+  ${openWeb(a) ? `<a class="btn action open" href="${safeHttps(openWeb(a), `${a.id} openWeb`)}" target="_blank" rel="noopener" aria-label="Open ${esc(a.name)} web app (opens in a new tab)">${openIcon}Open</a>` : ''}
+  ${dl ? `<a class="btn action dl" href="${safeHttps(dl.url, `${a.id} download url`)}">${dlIcon}${/^Download /.test(dl.label) ? `<span>Download<span class="more"> ${esc(dl.label.slice(9))}</span></span>` : esc(dl.label)}</a>` : ''}
   <a class="btn action fork" href="${repo}/fork">${gh}<span>Fork<span class="more"> on GitHub</span></span></a>
-  ${a.links.iosAppStore ? `<a class="btn action" href="${esc(a.links.iosAppStore)}">App Store</a>` : ''}
+  ${a.links.iosAppStore ? `<a class="btn action" href="${safeHttps(a.links.iosAppStore, `${a.id} iosAppStore`)}">App Store</a>` : ''}
 </div>
 <div class="app-layout">
   <div>
@@ -189,7 +207,7 @@ ${a.screenshots.map((s, i) => `  <li class="${s.width > s.height ? 'wide' : 'tal
       <dt>Version</dt><dd>${known(a.version) ? esc(a.version) : 'Unknown'}</dd>
       <dt>Platforms</dt><dd><span class="meta">${badges(a)}</span></dd>
       ${a.builtWith ? `<dt>Built with</dt><dd>${esc(a.builtWith)}</dd>` : ''}
-      <dt>Source</dt><dd><a href="${repo}">${site.githubOwner}/${esc(a.repo)}</a></dd>
+      <dt>Source</dt><dd><a href="${repo}">${esc(site.githubOwner)}/${esc(a.repo)}</a></dd>
     </dl>
     ${notes || iosNote ? `<ul class="notes">${notes}${iosNote}</ul>` : ''}
     <section class="technical" aria-labelledby="tech-title" data-section="technical"><h3 id="tech-title">Technical details</h3>${a.technical.map((p) => `<p>${esc(p)}</p>`).join('')}</section>
@@ -202,19 +220,19 @@ ${a.screenshots.map((s, i) => `  <li class="${s.width > s.height ? 'wide' : 'tal
 function submitPage() {
   const rel = '../';
   const field = (f) => {
-    const id = `f-${f.name}`, hid = `${id}-help`, eid = `${id}-err`;
+    safeSegment(f.name, 'form field name'); const id = `f-${f.name}`, hid = `${id}-help`, eid = `${id}-err`;
     const help = f.help ? `<p class="hint" id="${hid}">${esc(f.help)}</p>` : '';
     const desc = `${f.help ? hid + ' ' : ''}${eid}`;
     const req = f.required ? ' required' : '';
     const star = f.required && f.kind !== 'checkbox' ? ' <span class="req" aria-hidden="true">*</span>' : '';
-    const data = `${f.minLength ? ` minlength="${f.minLength}"` : ''}${f.pattern ? ` data-pattern="${esc(f.pattern)}"` : ''}${f.pairsWith ? ` data-pairs-with="${f.pairsWith}"` : ''}`;
+    const data = `${f.minLength ? ` minlength="${f.minLength}"` : ''}${f.pattern ? ` data-pattern="${esc(f.pattern)}"` : ''}${f.pairsWith ? ` data-pairs-with="${esc(f.pairsWith)}"` : ''}`;
     const err = `<p class="field-error" id="${eid}" hidden></p>`;
     if (f.kind === 'checkbox') return `<div class="field check"><input type="checkbox" id="${id}" name="${f.name}" aria-describedby="${desc}"${req}><label for="${id}">${esc(f.label)}</label>${help}${err}</div>`;
     if (f.kind === 'platforms') return `<fieldset class="field platforms" id="${id}" aria-describedby="${eid}" data-group="${f.name}"><legend>${esc(f.label)}${star}</legend>${SUBMIT_PLATFORMS.map(([v, l]) => `<div class="check"><input type="checkbox" id="${id}-${v}" name="${f.name}[]" value="${v}"><label for="${id}-${v}">${esc(l)}</label></div>`).join('')}${err}</fieldset>`;
     if (f.kind === 'select') return `<div class="field"><label for="${id}">${esc(f.label)}${star}</label>${help}<select id="${id}" name="${f.name}" aria-describedby="${desc}"${req}>${f.required ? '<option value="">Choose one</option>' : ''}${f.options.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select>${err}</div>`;
     if (f.kind === 'textarea') return `<div class="field"><label for="${id}">${esc(f.label)}${star}</label>${help}<textarea id="${id}" name="${f.name}" rows="4" maxlength="${f.maxLength}" aria-describedby="${desc}"${req}${data}></textarea>${err}</div>`;
     const type = f.kind === 'email' ? 'email' : f.kind === 'url' ? 'url' : 'text';
-    const ac = f.autocomplete ? ` autocomplete="${f.autocomplete}"` : type === 'url' ? ' inputmode="url" autocomplete="off"' : ' autocomplete="off"';
+    const ac = f.autocomplete ? ` autocomplete="${esc(f.autocomplete)}"` : type === 'url' ? ' inputmode="url" autocomplete="off"' : ' autocomplete="off"';
     return `<div class="field"><label for="${id}">${esc(f.label)}${star}</label>${help}<input type="${type}" id="${id}" name="${f.name}" maxlength="${f.maxLength}"${ac} aria-describedby="${desc}"${req}${data}${type === 'url' ? ' placeholder="https://"' : ''}>${err}</div>`;
   };
   const group = (sec, title, intro = '') => `<fieldset class="panel form-section"><legend>${esc(title)}</legend>${intro}${FIELDS.filter((f) => f.section === sec).map(field).join('\n')}</fieldset>`;
@@ -232,7 +250,7 @@ function submitPage() {
   <p>Only the fields marked * are required: your name or handle, an email, the app name, a one-line summary and at least one link. Fill in more if you like. Keep keys, private links and personal data out of the app and the listing.</p>
   <p class="privacy"><strong>Privacy:</strong> your contact email is stored privately with this site's form storage and seen only by the store owner and the store's review tools. It is never shown on the store or put in any repo. We aim to delete submissions within 90 days after review. To have yours deleted sooner, reply to your confirmation email.</p>
 </section>
-<form class="submit-form" id="submit-form" novalidate data-endpoint="${rel}.herenow/data/${COLLECTION}" data-form-version="${FORM_VERSION}" data-max-bytes="${RECORD_MAX_BYTES}">
+<form class="submit-form" id="submit-form" novalidate data-endpoint="${esc(`${rel}.herenow/data/${COLLECTION}`)}" data-form-version="${esc(FORM_VERSION)}" data-max-bytes="${esc(RECORD_MAX_BYTES)}">
 <div class="error-summary" id="error-summary" tabindex="-1" role="alert" hidden><h2>Please fix these fields</h2><ul></ul></div>
 <p class="hint">Fields marked <span class="req" aria-hidden="true">*</span><span class="visually-hidden">with an asterisk</span> are required.</p>
 ${group('dev', 'About you')}
@@ -240,7 +258,7 @@ ${group('app', 'The app')}
 ${group('media', 'Icon and screenshots')}
 ${group('links', 'Links')}
 ${group('agree', 'Agreements')}
-<div class="hp-field" aria-hidden="true"><label for="f-${hp.name}">${esc(hp.label)}</label><input type="text" id="f-${hp.name}" name="${hp.name}" tabindex="-1" autocomplete="off" maxlength="${hp.maxLength}"></div>
+<div class="hp-field" aria-hidden="true"><label for="f-${hp.name}">${esc(hp.label)}</label><input type="text" id="f-${hp.name}" name="${esc(hp.name)}" tabindex="-1" autocomplete="off" maxlength="${hp.maxLength}"></div>
 <div class="form-actions"><button type="submit" class="btn primary">Submit app</button></div>
 <div class="form-status" id="form-status" role="status" aria-live="polite"></div>
 </form>`,
@@ -249,18 +267,21 @@ ${group('agree', 'Agreements')}
 }
 
 // ---- write
+// Render every page first: a bad data value throws here, before dist/ is touched.
+const appPages = apps.map((a) => [a.id, appPage(a)]);
+const submitHtml = submitPage();
 fs.rmSync(out, { recursive: true, force: true });
 fs.cpSync(path.join(root, 'static'), out, { recursive: true });
 fs.writeFileSync(path.join(out, 'index.html'), home);
 { const m = JSON.parse(fs.readFileSync(path.join(root, 'static/manifest.webmanifest'), 'utf8'));
   m.icons = m.icons.map((i) => ({ ...i, src: `${i.src.split('?')[0]}?v=${assetHash(i.src.split('?')[0])}` }));
   fs.writeFileSync(path.join(out, 'manifest.webmanifest'), JSON.stringify(m)); }
-for (const a of apps) {
-  fs.mkdirSync(path.join(out, 'apps', a.id), { recursive: true });
-  fs.writeFileSync(path.join(out, 'apps', a.id, 'index.html'), appPage(a));
+for (const [id, html] of appPages) {
+  fs.mkdirSync(path.join(out, 'apps', id), { recursive: true });
+  fs.writeFileSync(path.join(out, 'apps', id, 'index.html'), html);
 }
 fs.mkdirSync(path.join(out, 'submit'), { recursive: true });
-fs.writeFileSync(path.join(out, 'submit', 'index.html'), submitPage());
+fs.writeFileSync(path.join(out, 'submit', 'index.html'), submitHtml);
 // here.now Site Data manifest (owner-only read). Applied only when Review & Release publishes this build.
 fs.mkdirSync(path.join(out, '.herenow'), { recursive: true });
 fs.writeFileSync(path.join(out, '.herenow', 'data.json'), JSON.stringify(siteDataManifest(), null, 2) + '\n');

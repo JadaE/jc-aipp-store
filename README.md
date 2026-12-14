@@ -187,3 +187,11 @@ later through an approval step.
 - **Link checks (P2-1):** HEAD only, manual redirects (3 hops), link rules on every hop, DNS checked against private ranges, and
   only "unreachable" is reported. **Listings (P2-2, P2-3):** duplicates of pending listings are reported, not dropped; SVG images
   are refused; download pages outside the repo's GitHub Releases and any website are flagged for manual review.
+
+## Escaping and Content-Security-Policy (JC-422)
+- `escape.mjs` holds the builder's guards. Every value from `data/*.json` that lands in an attribute, href or src goes through `esc`, `safeSegment` (repo, owner, app id, language: `^[A-Za-z0-9._-]+$`), `safeStaticPath` (a relative file under `static/`, no `..`, scheme, query or leading slash, and the file must exist) or `safeHttps` (https only, no credentials). A bad value stops the build with an error; no page is written.
+- Every page, including `/submit/`, carries a Content-Security-Policy as a `<meta http-equiv>` tag right after the charset (here.now serves static files, so there is no header to set). It allows only same-origin scripts, styles, images, fonts, fetches and form posts, and no objects, frames, `<base>` or inline script. The theme boot snippet is the file `static/js/theme-boot.js`, loaded in the head. Do not add inline `<script>`, `<style>`, `style=` or `on...=` handlers, and do not loosen the policy with `unsafe-inline`. The tests fail if you do.
+- A meta tag cannot enforce `frame-ancestors` or `X-Frame-Options`; clickjacking protection needs a response header, which here.now does not offer for this site today.
+
+## Submissions stay batched and manual
+No bot is woken per submission. Nothing in the store (the form, the Sheet sync, the batch, the review tool) pings a chat, sends mail or wakes an agent when a record arrives. Review is the batched dry run plus the local review tool, run by a person. `test.mjs` fails if tooling gains a webhook, chat, mail or agent-wake call.

@@ -675,7 +675,7 @@ else {
     const st = await p.evaluate(() => ({ shown: !document.getElementById('error-summary').hidden, focus: document.activeElement.id, items: document.querySelectorAll('#error-summary li').length, invalid: document.querySelectorAll('[aria-invalid=true]').length }));
     const reqCount = FIELDS.filter((f) => f.required).length + 1; // + the one-link rule
     expect(st.shown && st.focus === 'error-summary' && st.items === reqCount && st.invalid >= reqCount && posts.length === 0, `empty submit: error summary focused with ${st.items}/${reqCount} required-field errors, fields marked aria-invalid, nothing sent`);
-    await p.addScriptTag({ path: axePath });
+    await p.evaluate(fs.readFileSync(axePath, 'utf8')); // evaluate, not addScriptTag: the pages' CSP blocks injected inline scripts
     for (const theme of ['dark', 'light']) {
       await p.evaluate((t) => { if (t === 'light') document.documentElement.setAttribute('data-theme', 'light'); else document.documentElement.removeAttribute('data-theme'); }, theme);
       const v = (await p.evaluate(async () => await window.axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'] } }))).violations;
@@ -727,7 +727,7 @@ else {
       const ep = await browser.newPage();
       const ef = fs.readdirSync(path.join(globalThis.__jc8Out, 'apps'))[0];
       await ep.goto(`file://${path.join(globalThis.__jc8Out, 'apps', ef, 'index.html')}`);
-      await ep.addScriptTag({ path: axePath });
+      await ep.evaluate(fs.readFileSync(axePath, 'utf8'));
       for (const theme of ['dark', 'light']) {
         await ep.evaluate((t) => { if (t === 'light') document.documentElement.setAttribute('data-theme', 'light'); else document.documentElement.removeAttribute('data-theme'); }, theme);
         const v = (await ep.evaluate(async () => await window.axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'] } }))).violations;
