@@ -367,7 +367,7 @@ section('escaping and Content-Security-Policy');
     fs.cpSync(path.join(root, 'static'), path.join(dir, 'static'), { recursive: true }); // a real copy: the builder copies static/ into OUT_DIR, and a symlink would send those writes into the repo
     const sj = JSON.parse(fs.readFileSync(path.join(dir, 'data/site.json'), 'utf8'));
     const aj = JSON.parse(fs.readFileSync(path.join(dir, 'data/apps.json'), 'utf8'));
-    mutate(aj.apps, sj);
+    mutate(aj.apps, sj, dir);
     fs.writeFileSync(path.join(dir, 'data/site.json'), JSON.stringify(sj));
     fs.writeFileSync(path.join(dir, 'data/apps.json'), JSON.stringify(aj));
     const r = spawnSync(process.execPath, ['build.mjs'], { cwd: dir, encoding: 'utf8', env: { ...process.env, SITE_URL: 'https://example.invalid', OUT_DIR: path.join(dir, 'out') } });
@@ -395,6 +395,14 @@ section('escaping and Content-Security-Policy');
     'download URL is http:': (a) => { const x = a.find((v) => v.links.download); x.links.download.url = 'http://evil.example/x.apk'; },
     'openWeb URL is javascript:': (a) => { const x = webApp(a); x.links.openWeb = 'javascript:alert(1)'; },
     'iosAppStore URL is data:': (a) => { a[0].links.iosAppStore = 'data:text/html,<script>alert(1)<\/script>'; },
+    'icon.src is a symlink to a file outside static/': (a, s, dir) => { fs.symlinkSync('/etc/hostname', path.join(dir, 'static/assets/linkprobe.png')); a[0].icon.src = 'assets/linkprobe.png'; },
+    'icon.src is a symlink to a file inside static/': (a, s, dir) => { fs.symlinkSync(path.join(dir, 'static', a[0].icon.src), path.join(dir, 'static/assets/linkprobe2.png')); a[0].icon.src = 'assets/linkprobe2.png'; },
+    'screenshot src is a symlink': (a, s, dir) => { fs.symlinkSync('/etc/hostname', path.join(dir, 'static/assets/shotlink.webp')); a[0].screenshots[0].src = 'assets/shotlink.webp'; },
+    'icon.src is a directory': (a) => { a[0].icon.src = 'assets'; },
+    'logo path is a directory': (a, s) => { s.logo.dark = 'assets'; },
+    'icon.src goes through a symlinked directory': (a, s, dir) => { fs.symlinkSync('/etc', path.join(dir, 'static/assets/etclink')); a[0].icon.src = 'assets/etclink/hostname'; },
+    'an unreferenced symlink sits elsewhere under static/': (a, s, dir) => { fs.symlinkSync('/etc/hostname', path.join(dir, 'static/js/unused-link.js')); },
+    'an unreferenced symlink points inside static/': (a, s, dir) => { fs.symlinkSync(path.join(dir, 'static/css/style.css'), path.join(dir, 'static/assets/unused-link.css')); },
   };
   const notStopped = [];
   for (const [name, mutate] of Object.entries(cases)) {

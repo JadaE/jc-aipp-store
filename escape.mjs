@@ -27,7 +27,30 @@ export function safeStaticPath(root, p, what = 'static path') {
   safeRelPath(p, what);
   const base = path.resolve(root, 'static');
   const full = path.resolve(base, p);
-  if (!full.startsWith(base + path.sep) || !fs.existsSync(full)) bad(what, p);
+  if (!full.startsWith(base + path.sep)) bad(what, p);
+  // The target must be a real regular file: no symlink (lstat, so a link is never followed), no directory.
+  let st;
+  try { st = fs.lstatSync(full); } catch { bad(what, p); }
+  if (!st.isFile() || st.isSymbolicLink()) bad(what, p);
+  // And its real location must stay under the real static/ (covers a symlinked parent directory).
+  let real, realBase;
+  try { real = fs.realpathSync(full); realBase = fs.realpathSync(base); } catch { bad(what, p); }
+  if (!real.startsWith(realBase + path.sep)) bad(what, p);
+  return p;
+}
+
+// Symlinks anywhere under static/ would be copied into dist/ by cpSync. Returns their paths relative to dir.
+export function findSymlinks(dir) {
+  const found = [];
+  const walk = (d) => {
+    for (const ent of fs.readdirSync(d, { withFileTypes: true })) {
+      const f = path.join(d, ent.name);
+      if (ent.isSymbolicLink()) found.push(path.relative(dir, f));
+      else if (ent.isDirectory()) walk(f);
+    }
+  };
+  if (fs.lstatSync(dir).isSymbolicLink()) found.push('.'); else walk(dir);
+  return found;
   return p;
 }
 
