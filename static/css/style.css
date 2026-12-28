@@ -207,3 +207,12 @@ dl.facts dt{color:var(--muted)}dl.facts dd{margin:0}
 /* JC-8 request an edit */
 .edit-request .app-id{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:700}
 .edit-request .hint{margin-top:.25rem}
+/* APK download details */
+.download-details{margin:-.75rem 0 1.5rem;color:var(--muted);font-size:.95rem;overflow-wrap:anywhere}
+.download-summary{margin:0}
+.install-help summary{cursor:pointer;color:var(--text);font-weight:600;padding:.55rem 0;min-height:44px;box-sizing:border-box;width:fit-content;max-width:100%}
+.install-help summary:hover{text-decoration:underline}
+.install-help ol{padding-left:1.4rem;margin:.25rem 0 .75rem;max-width:48rem}
+.install-help li{margin:.3rem 0}
+.install-help p{margin:.4rem 0}
+.download-hash code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em;color:var(--text);overflow-wrap:anywhere}
