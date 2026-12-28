@@ -16,7 +16,17 @@ npm install        # optional: html-validate, axe-core, playwright-core for the 
 npm run build      # -> dist/
 npm test
 npm run test:publish-data-only   # allowlist / dry-run checks for scripts/publish-data-only.sh
+npm run check:freshness          # optional live check: warns when a listing is behind its latest release
 ```
+
+`npm test` runs offline. Submission tests are split by concern into `test-submissions-schema.mjs`,
+`test-submissions-batch.mjs`, `test-submissions-cleanup.mjs` and `test-submissions-review.mjs` (shared fixtures in
+`test-submissions-helpers.mjs`); they run one after another. `node test-submissions.mjs` runs those four groups in order.
+`test-ux.mjs` covers the freshness comparison with a fake fetcher and the placeholder panels.
+
+`npm run check:freshness` contacts GitHub to compare each listing with the latest published release of
+`site.githubOwner/<repo>`. For an approved public store download, it reads the `version.json` file next to that download
+instead. It only prints warnings, skips apps with no published release, and never changes listing data.
 
 ## Data-only listing updates
 When only an app listing, `data/site.json`, or a changelog line changed (no code, templates, scripts, workflows, or dependencies), publish with:
@@ -140,10 +150,11 @@ curl -s -X DELETE "https://here.now/api/v1/publishes/$SLUG/data/submissions/$PRO
 
 ## Request an edit (JC-8)
 Each app has a public `appId` in `data/apps.json` (the store owner's own apps use the reserved `JCA-0001` to `JCA-0005`).
-App pages show a "Request an edit" panel quoting that ID. When `submissions.frontOfficeEmail` is a real address, the
-panel has a mailto link whose subject and body quote the app ID with a short template (what to change, the new text, send
-it from the email on file). While it is `"TBD"` (or invalid) the page shows the ID and a "coming soon" note instead of a
-disabled link, since a disabled link can't be focused or explained to screen readers. The front-office address is public
+App pages show that ID in the Details list. When `submissions.frontOfficeEmail` is a real address, app pages also show a
+"Request an edit" panel with a mailto link whose subject and body quote the app ID with a short template (what to change, the new text, send
+it from the email on file). While it is `"TBD"` (or invalid) that panel is hidden by default. Setting
+`"showPlaceholderPanels": true` in `data/site.json` shows the "coming soon" panels for Vetted forks and Request an edit
+(plain text, not a disabled link, since a disabled link can't be focused or explained to screen readers). The front-office address is public
 by design; set it in `config.example.json` or `config.local.json` (`FRONT_OFFICE_EMAIL` overrides for a build).
 
 Edits are accepted only from the email on file: `tools/edit-requests.mjs` `verifyEditRequest(msg, { emailOnFile })`

@@ -23,5 +23,6 @@
     "note": "Designer's final Lite lockup (approved 4d): dark-background version in dark mode, light-background version in light mode, 160px wide. Narrow phones that can't fit it with clear space get the main tile icon at 48px. Favicons use the alt tile."
   },
   "githubOwner": "JadaE",
-  "lang": "en"
+  "lang": "en",
+  "showPlaceholderPanels": false
 }

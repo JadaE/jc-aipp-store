@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveSiteUrl } from './siteurl.mjs';
-import { resolveFrontOfficeEmail, editRequestPanel } from './tools/edit-requests.mjs';
+import { resolveFrontOfficeEmail, frontOfficeReady, editRequestPanel } from './tools/edit-requests.mjs';
 import { esc, findSymlinks, attr, safeSegment, safeRelPath, safeStaticPath, safeHttps, githubUserUrl, repoUrl as repoHref, CSP } from './escape.mjs';
 import { FIELDS, COLLECTION, FORM_VERSION, RECORD_MAX_BYTES, PLATFORMS as SUBMIT_PLATFORMS, manifest as siteDataManifest } from './tools/submission-schema.mjs';
 
@@ -18,6 +18,9 @@ const FILTERS = ['all', 'android', 'ios', 'windows', 'macos', 'web'];
 const { url: base, source: siteUrlSource } = resolveSiteUrl(root, site);
 const repoUrl = (a) => repoHref(site.githubOwner, a.repo); // validated and HTML-escaped
 const known = (v) => v && v !== 'Unknown';
+// Placeholder panels ("coming soon") stay hidden unless data/site.json turns them on.
+if (Object.hasOwn(site, 'showPlaceholderPanels') && typeof site.showPlaceholderPanels !== 'boolean') throw new Error('unsafe site.showPlaceholderPanels: expected true or false');
+const showPlaceholders = site.showPlaceholderPanels === true;
 
 // Validate every data value that ends up in an attribute, href or src BEFORE any page is written (JC-422).
 // A bad value stops the build with an error; it never reaches the HTML.
@@ -90,7 +93,7 @@ ${jsonLd ? `<script type="application/ld+json">${JSON.stringify(jsonLd).replace(
 <header class="site-header"><div class="wrap">
   <a class="brand" href="${rel}index.html">${logo(rel)}</a>
   <div class="header-actions">
-    <a class="btn header-submit" href="/submit/"${canonicalPath === 'submit/' ? ' aria-current="page"' : ''}>Submit an app</a>
+    <a class="btn header-submit" href="${esc(rel + 'submit/index.html')}"${canonicalPath === 'submit/' ? ' aria-current="page"' : ''}>Submit an app</a>
     <button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false" aria-label="Light mode" title="Light mode" hidden><svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1"/></svg><svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></svg></button>
   </div>
 </div></header>
@@ -98,7 +101,7 @@ ${jsonLd ? `<script type="application/ld+json">${JSON.stringify(jsonLd).replace(
 ${body}
 </main>
 <footer class="site-footer"><div class="wrap">
-  <p>${esc(site.footer)} <a href="/submit/">Submit an app</a>.</p>
+  <p>${esc(site.footer)} <a href="${esc(rel + 'submit/index.html')}">Submit an app</a>.</p>
   <p class="fineprint">${esc(site.name)} v${esc(site.version)}</p>
   ${site.disclaimer ? `<p class="disclaimer">${esc(site.disclaimer)}</p>` : ''}
 </div></footer>
@@ -198,8 +201,8 @@ ${a.screenshots.map((s, i) => `  <li class="${s.width > s.height ? 'wide' : 'tal
     <section class="panel" aria-labelledby="shots-title"><h2 id="shots-title">Screenshots</h2>${shots}</section>
     <section class="panel" aria-labelledby="about-title" data-section="about"><h2 id="about-title">About</h2>${a.about.map((p) => `<p>${esc(p)}</p>`).join('')}</section>
     <section class="panel updates" aria-labelledby="updates-title" data-section="updates"><h2 id="updates-title">Updates</h2>${updates}</section>
-    <section class="panel soon" aria-labelledby="forks-title"><h2 id="forks-title">Vetted forks</h2><p>Vetted forks coming soon. Forks that pass review will be listed here.</p></section>
-    ${editRequestPanel(a, frontOffice, esc)}
+    ${showPlaceholders ? '<section class="panel soon" aria-labelledby="forks-title"><h2 id="forks-title">Vetted forks</h2><p>Vetted forks coming soon. Forks that pass review will be listed here.</p></section>' : ''}
+    ${(showPlaceholders || frontOfficeReady(frontOffice)) ? editRequestPanel(a, frontOffice, esc) : ''}
   </div>
   <aside class="panel" aria-labelledby="facts-title">
     <h2 id="facts-title">Details</h2>
@@ -208,6 +211,7 @@ ${a.screenshots.map((s, i) => `  <li class="${s.width > s.height ? 'wide' : 'tal
       <dt>Platforms</dt><dd><span class="meta">${badges(a)}</span></dd>
       ${a.builtWith ? `<dt>Built with</dt><dd>${esc(a.builtWith)}</dd>` : ''}
       <dt>Source</dt><dd><a href="${repo}">${esc(site.githubOwner)}/${esc(a.repo)}</a></dd>
+      ${a.appId ? `<dt>App ID</dt><dd>${esc(a.appId)}</dd>` : ''}
     </dl>
     ${notes || iosNote ? `<ul class="notes">${notes}${iosNote}</ul>` : ''}
     <section class="technical" aria-labelledby="tech-title" data-section="technical"><h3 id="tech-title">Technical details</h3>${a.technical.map((p) => `<p>${esc(p)}</p>`).join('')}</section>

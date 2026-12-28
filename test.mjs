@@ -243,12 +243,13 @@ section('logo');
   for (const sel of ['name="description"', 'property="og:description"', 'name="twitter:description"']) { const m = h.match(new RegExp(`<meta ${sel} content="([^"]*)"`)); if (m && m[1] !== want) fail(`index.html: ${sel} must be "${want}"`); }
   ok('home descriptions use the general wording'); }
 // footer line appears exactly once per page and is not repeated elsewhere; one logo mark
-const FOOT = `${esc(site.footer)} <a href="/submit/">Submit an app</a>.`;
+const FOOT = (rel) => `${esc(site.footer)} <a href="${rel + 'submit/index.html'}">Submit an app</a>.`;
 const footBefore = failed;
 for (const f of ['index.html', ...apps.map((a) => `apps/${a.id}/index.html`)]) {
   const h = fs.readFileSync(path.join(dist, f), 'utf8');
-  if (h.split(FOOT).length !== 2) fail(`${f}: footer line must appear exactly once`);
-  const rest = h.replace(FOOT, '');
+  const foot = FOOT(f === 'index.html' ? '' : '../../');
+  if (h.split(foot).length !== 2) fail(`${f}: footer line must appear exactly once`);
+  const rest = h.replace(foot, '');
   for (const ph of ['the easy way', 'a developer', 'AI agent', 'fork any of them', 'Browse the repos']) if (rest.includes(ph)) fail(`${f}: footer wording "${ph}" repeated outside the footer`);
   if (!/css\/style\.css\?v=[0-9a-f]{10}"/.test(h)) fail(`${f}: stylesheet URL must be cache-busted`);
 }
