@@ -71,6 +71,16 @@ Downloads are **source-only** for now. Each app's `links` object has:
 renders them. Turning either one on needs release-review approval (including the legal question about direct app
 downloads) and a build change. Unlisted app URLs never go in this repo.
 
+Under the Download button, each app page with an APK shows a short download line and a collapsed "How to install"
+section. `links.download` accepts two optional fields:
+
+- `size`: the file size in bytes, a positive integer (shown rounded, using decimal units: 1 MB = 1,000,000 bytes).
+- `sha256`: the file's SHA-256 checksum, exactly 64 lowercase hex characters. It appears inside "How to install".
+
+Download the exact file at `links.download.url` and compute both values from it. When the download changes, update both
+fields or remove them so the page does not show details for an old file. A missing field is simply not shown. The build
+stops on an invalid value before writing anything. Do not commit APK files.
+
 ## Release notes
 See `CHANGELOG.md`.
 

@@ -1,5 +1,5 @@
 {
-  "$schemaNote": "One entry per app. Required: id, name, repo, summary, about, technical, platforms, version, icon, screenshots, links. Allowed platforms: android, ios, windows, macos, web. Use \"Unknown\" for an unknown version and add a todo. screenshots[]: {src (WebP or PNG under static/), alt, width, height} (no captions); 0-4 per app, fictional demo data only. links.download is an app download (an .apk on the repo's GitHub Releases or an approved here.now path), labeled just \"Download\", or null for no Download button. Never a source .zip: people get the code from the repo link or Fork. It is the only download rendered. links.githubRelease and links.ownDownload are reserved slots (see README, 'Download data model'): keep them null, or {\"enabled\": false, ...}, until a release reviewer approves; the build never renders them. links.iosAppStore is reserved for a future App Store listing (null until one exists). Live app URLs that are not on GitHub must NOT go here. about[]: plain-language paragraphs for non-technical people (what it does, why you'd want it; no stack or hosting jargon). technical[]: stack, hosting and requirements, shown last in Details. Never mix the two. updates[]: {version, date (optional, YYYY-MM-DD), notes[]} newest first, only from public release notes. builtWith: the AI model or service used to build the app, or null (hidden). appId: the public JCA ID (JCA-0001 to JCA-0005 are reserved for the store owner's own apps); quoted in edit requests.",
+  "$schemaNote": "One entry per app. Required: id, name, repo, summary, about, technical, platforms, version, icon, screenshots, links. Allowed platforms: android, ios, windows, macos, web. Use \"Unknown\" for an unknown version and add a todo. screenshots[]: {src (WebP or PNG under static/), alt, width, height} (no captions); 0-4 per app, fictional demo data only. links.download is an app download (an .apk on the repo's GitHub Releases or an approved here.now path), labeled just \"Download\", or null for no Download button. Never a source .zip: people get the code from the repo link or Fork. It is the only download rendered. links.download may also have optional size (positive integer, the file size in bytes) and sha256 (64 lowercase hex characters); compute both from the exact file at links.download.url and update or remove them whenever that file changes. links.githubRelease and links.ownDownload are reserved slots (see README, 'Download data model'): keep them null, or {\"enabled\": false, ...}, until a release reviewer approves; the build never renders them. links.iosAppStore is reserved for a future App Store listing (null until one exists). Live app URLs that are not on GitHub must NOT go here. about[]: plain-language paragraphs for non-technical people (what it does, why you'd want it; no stack or hosting jargon). technical[]: stack, hosting and requirements, shown last in Details. Never mix the two. updates[]: {version, date (optional, YYYY-MM-DD), notes[]} newest first, only from public release notes. builtWith: the AI model or service used to build the app, or null (hidden). appId: the public JCA ID (JCA-0001 to JCA-0005 are reserved for the store owner's own apps); quoted in edit requests.",
   "apps": [
     {
       "id": "galaxy-gridiron",
@@ -107,7 +107,9 @@
         "openWeb": "https://gleaming-tangle-8ek4.here.now/play/",
         "download": {
           "url": "https://gleaming-tangle-8ek4.here.now/store/GalaxyGridiron-v0.0.16.apk",
-          "label": "Download"
+          "label": "Download",
+          "size": 49477063,
+          "sha256": "12f41c21e4a14dabe60445f6ddddd7ea58c2b13b46c9aafba4e742c71dd4e7dc"
         },
         "githubRelease": null,
         "ownDownload": null,
@@ -217,7 +219,9 @@
         "openWeb": null,
         "download": {
           "url": "https://github.com/JadaE/swipe-clean/releases/download/v0.0.9/SwipeClean-v0.0.9.apk",
-          "label": "Download"
+          "label": "Download",
+          "size": 53803943,
+          "sha256": "2e8746b6dda6f20ada36980d85c540656a24aa65efcadf3e5f1f89e83fc8aeaf"
         },
         "githubRelease": null,
         "ownDownload": null,
@@ -472,7 +476,9 @@
         "openWeb": null,
         "download": {
           "url": "https://github.com/JadaE/pantry-chef/releases/download/v0.0.8/PantryChef-v0.0.8.apk",
-          "label": "Download"
+          "label": "Download",
+          "size": 86543156,
+          "sha256": "0f71e0426823615321c291a9f580c954dfe9bd402e2e13dfbbebc7f0b45fdfc5"
         },
         "githubRelease": null,
         "ownDownload": null,

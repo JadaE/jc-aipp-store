@@ -442,6 +442,85 @@ section('escaping and Content-Security-Policy');
   }
   rmDir(f.dir);
 
+  // APK download details
+  {
+    const db = failed;
+    const problems = [];
+    const block = (h) => (h.match(/<div class="download-details">[\s\S]*?<\/details><\/div>/) || [''])[0];
+    const checkPage = (h, a, label) => {
+      const d = a.links.download;
+      const b = block(h);
+      if (!d) {
+        if (/download-details|install-help|How to install|Android APK/.test(h)) problems.push(label + ': details without a download');
+        return;
+      }
+      if (!b || h.split('class="download-details"').length !== 2) { problems.push(label + ': expected one download details block'); return; }
+      const actionsEnd = h.indexOf('</div>', h.indexOf('<div class="actions'));
+      if (h.indexOf(b) < actionsEnd || h.indexOf(b) > h.indexOf('<div class="app-layout">')) problems.push(label + ': details must sit under the Download button');
+      const button = (h.match(/<a class="btn action dl"[\s\S]*?<\/a>/) || [''])[0];
+      if (button.replace(/<[^>]+>/g, '') !== 'Download') problems.push(label + ': Download label changed');
+      if (!b.includes('<details class="install-help"><summary>How to install</summary>')) problems.push(label + ': install guide must start collapsed');
+      for (const t of ['allow your browser', 'tap the file', 'Play Protect', 'Google Play Store']) if (!b.includes(t)) problems.push(label + ': install guide missing ' + t);
+      const inner = b.slice(b.indexOf('<details'));
+      const summary = (b.match(/<p class="download-summary">([^<]*)<\/p>/) || [])[1];
+      if (Object.hasOwn(d, 'size')) { if (!/^Android APK, [0-9.]+ (MB|KB|bytes?)$/.test(summary || '')) problems.push(label + ': size missing'); }
+      else if (summary !== 'Android APK') problems.push(label + ': missing size should be omitted');
+      if (Object.hasOwn(d, 'sha256')) {
+        if (!inner.includes('<code>' + escHtml(d.sha256) + '</code>')) problems.push(label + ': checksum must be inside the install guide');
+      } else if (h.includes('SHA-256')) problems.push(label + ': missing checksum should be omitted');
+      if (/<style|\sstyle=|<script/i.test(b)) problems.push(label + ': inline style or script');
+    };
+    for (const a of apps) checkPage(fs.readFileSync(path.join(dist, 'apps', a.id, 'index.html'), 'utf8'), a, a.id);
+    const gg = fs.readFileSync(path.join(dist, 'apps', 'galaxy-gridiron', 'index.html'), 'utf8');
+    const ggApp = apps.find((a) => a.id === 'galaxy-gridiron');
+    if (ggApp?.links.download?.size === 49477063 && !gg.includes('<p class="download-summary">Android APK, 49 MB</p>')) problems.push('size formatting');
+
+    const variants = [
+      ['no optional fields', (d) => { delete d.size; delete d.sha256; }],
+      ['size only', (d) => { delete d.sha256; d.size = 1500; }],
+      ['checksum only', (d) => { delete d.size; d.sha256 = 'ab'.repeat(32); }],
+    ];
+    for (const [label, change] of variants) {
+      let expected;
+      const fx = mk((list) => { for (const a of list) if (a.links.download) change(a.links.download); expected = list; });
+      try {
+        if (fx.r.status !== 0) problems.push(label + ': build failed');
+        else for (const a of expected) checkPage(fs.readFileSync(path.join(fx.out, 'apps', a.id, 'index.html'), 'utf8'), a, label + ' ' + a.id);
+      } finally { rmDir(fx.dir); }
+    }
+    if (problems.length) fail('APK download details: ' + problems.join('; '));
+    else ok('APK download details: size and collapsed install guide under Download, checksum inside the guide, optional fields omitted, nothing on pages without a download');
+
+    // Reuse one fixture to check that invalid values leave an existing output directory untouched.
+    const fx = mk(() => {});
+    try {
+      const dataFile = path.join(fx.dir, 'data', 'apps.json');
+      const original = fs.readFileSync(dataFile, 'utf8');
+      const badValues = {
+        size: [null, 0, -1, 1.5, '123', true, [], {}, 9007199254740992],
+        sha256: [null, 123, '', 'a'.repeat(63), 'a'.repeat(65), 'A'.repeat(64), 'g'.repeat(64), 'a'.repeat(64) + String.fromCharCode(10), '<img src=x onerror=alert(1)>', ['a'.repeat(64)]],
+      };
+      const accepted = [];
+      let count = 0;
+      for (const [field, values] of Object.entries(badValues)) {
+        for (const value of values) {
+          count++;
+          fs.rmSync(fx.out, { recursive: true, force: true });
+          fs.mkdirSync(fx.out, { recursive: true });
+          fs.writeFileSync(path.join(fx.out, 'keep.txt'), 'previous build');
+          const data = JSON.parse(original);
+          data.apps.find((a) => a.links.download).links.download[field] = value;
+          fs.writeFileSync(dataFile, JSON.stringify(data));
+          const r = spawnSync(process.execPath, ['build.mjs'], { cwd: fx.dir, encoding: 'utf8', env: { ...process.env, SITE_URL: 'https://example.invalid', OUT_DIR: fx.out } });
+          const kept = fs.existsSync(fx.out) && fs.readdirSync(fx.out).join(',') === 'keep.txt' && fs.readFileSync(path.join(fx.out, 'keep.txt'), 'utf8') === 'previous build';
+          if (r.status === 0 || !kept || !String(r.stderr).includes('download ' + field)) accepted.push(field + '=' + JSON.stringify(value));
+        }
+      }
+      if (accepted.length) fail('download details validation accepted or did not stop for: ' + accepted.join('; '));
+      else if (failed === db) ok('download size and sha256: ' + count + ' invalid values stop the build before the output directory is touched');
+    } finally { rmDir(fx.dir); }
+  }
+
   // every built page: CSP meta first, no inline scripts, no inline styles or handlers, only safe URL schemes
   const csp = ('<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="' + escHtml(CSP) + '">\n');
   const cspBad = [];

@@ -33,6 +33,11 @@ const known = (v) => v && v !== 'Unknown';
     for (const p of a.platforms) if (!Object.hasOwn(PLATFORMS, p)) throw new Error(`unsafe ${a.id} platform: ${JSON.stringify(p)}`);
     for (const p of Object.keys(a.platformNotes || {})) if (!Object.hasOwn(PLATFORMS, p)) throw new Error(`unsafe ${a.id} platformNotes key: ${JSON.stringify(p)}`);
     for (const u of a.updates) if (u.date && !/^\d{4}-\d{2}-\d{2}$/.test(u.date)) throw new Error(`unsafe ${a.id} update date: ${JSON.stringify(u.date)}`);
+    const download = a.links && a.links.download;
+    if (download && typeof download === 'object') {
+      if (Object.hasOwn(download, 'size') && (!Number.isSafeInteger(download.size) || download.size <= 0)) throw new Error('unsafe ' + a.id + ' download size: expected a positive integer number of bytes');
+      if (Object.hasOwn(download, 'sha256') && (typeof download.sha256 !== 'string' || download.sha256.length !== 64 || !/^[0-9a-f]{64}$/.test(download.sha256))) throw new Error('unsafe ' + a.id + ' download sha256: expected 64 lowercase hex characters');
+    }
   }
 }
 
@@ -148,6 +153,30 @@ ${cards}
 });
 
 // ---- app pages
+// Download details: generated once here for every app with an APK download.
+function formatBytes(n) {
+  if (n >= 10000000) return Math.round(n / 1000000) + ' MB';
+  if (n >= 1000000) return Number((n / 1000000).toFixed(1)) + ' MB';
+  if (n >= 1000) return Math.round(n / 1000) + ' KB';
+  return n + (n === 1 ? ' byte' : ' bytes');
+}
+function downloadDetails(dl) {
+  if (!dl) return '';
+  const size = Object.hasOwn(dl, 'size') ? ', ' + esc(formatBytes(dl.size)) : '';
+  const hash = Object.hasOwn(dl, 'sha256')
+    ? '<p class="download-hash"><strong>SHA-256:</strong> <code>' + esc(dl.sha256) + '</code></p><p>This code is optional: it helps confirm that your downloaded file is exactly the same as the file listed here.</p>'
+    : '';
+  return '<div class="download-details">' +
+    '<p class="download-summary">Android APK' + size + '</p>' +
+    '<details class="install-help"><summary>How to install</summary>' +
+    '<ol>' +
+    '<li>On your Android phone, tap Download.</li>' +
+    "<li>Open the downloaded file from your browser's downloads or the Downloads folder.</li>" +
+    '<li>If Android asks, allow your browser (or the app you opened the file with) to install apps from this source. Then go back and tap the file again if needed.</li>' +
+    '<li>Tap Install. Google Play Protect may show a warning because this app is not from the Google Play Store. Only continue if you trust the app; if you are unsure, cancel and delete the file.</li>' +
+    '</ol>' + hash +
+    '</details></div>' + '\n';
+}
 function appPage(a) {
   const rel = '../../';
   const repo = repoUrl(a);
@@ -193,7 +222,7 @@ ${a.screenshots.map((s, i) => `  <li class="${s.width > s.height ? 'wide' : 'tal
   <a class="btn action fork" href="${repo}/fork">${gh}<span>Fork<span class="more"> on GitHub</span></span></a>
   ${a.links.iosAppStore ? `<a class="btn action" href="${safeHttps(a.links.iosAppStore, `${a.id} iosAppStore`)}">App Store</a>` : ''}
 </div>
-<div class="app-layout">
+${downloadDetails(dl)}<div class="app-layout">
   <div>
     <section class="panel" aria-labelledby="shots-title"><h2 id="shots-title">Screenshots</h2>${shots}</section>
     <section class="panel" aria-labelledby="about-title" data-section="about"><h2 id="about-title">About</h2>${a.about.map((p) => `<p>${esc(p)}</p>`).join('')}</section>
