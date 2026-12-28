@@ -476,7 +476,7 @@ section('escaping and Content-Security-Policy');
     if (ggApp?.links.download?.size === 49477063 && !gg.includes('<p class="download-summary">Android APK, 49 MB</p>')) problems.push('size formatting');
 
     const variants = [
-      ['no optional fields', (d) => { delete d.size; delete d.sha256; }],
+      ['no optional fields', (d) => { delete d.size; delete d.sha256; delete d.file; }],
       ['size only', (d) => { delete d.sha256; d.size = 1500; }],
       ['checksum only', (d) => { delete d.size; d.sha256 = 'ab'.repeat(32); }],
     ];
@@ -502,6 +502,10 @@ section('escaping and Content-Security-Policy');
       };
       const accepted = [];
       let count = 0;
+      for (const a of apps) {
+        const d = a.links.download;
+        if (d && (Object.hasOwn(d, 'size') || Object.hasOwn(d, 'sha256')) && d.file !== new URL(d.url).pathname.split('/').pop()) fail(a.id + ': download file does not match its URL');
+      }
       for (const [field, values] of Object.entries(badValues)) {
         for (const value of values) {
           count++;
@@ -516,6 +520,33 @@ section('escaping and Content-Security-Policy');
           if (r.status === 0 || !kept || !String(r.stderr).includes('download ' + field)) accepted.push(field + '=' + JSON.stringify(value));
         }
       }
+      // A later listing update that changes the URL but leaves the old metadata behind must stop the build.
+      const stale = [
+        ['missing file', (d) => { delete d.file; }],
+        ['missing file with size only', (d) => { delete d.file; delete d.sha256; }],
+        ['missing file with checksum only', (d) => { delete d.file; delete d.size; }],
+        ['null file', (d) => { d.file = null; }],
+        ['empty file', (d) => { d.file = ''; }],
+        ['mismatched file', (d) => { d.file = 'Other-v9.9.9.apk'; }],
+        ['changed URL with old metadata', (d) => { d.url = new URL('Updated-v9.9.9.apk', d.url).href; }],
+        ['changed URL with old size', (d) => { delete d.sha256; d.url = new URL('Updated-v9.9.9.apk', d.url).href; }],
+        ['changed URL with old checksum', (d) => { delete d.size; d.url = new URL('Updated-v9.9.9.apk', d.url).href; }],
+      ];
+      const staleAccepted = [];
+      for (const [label, change] of stale) {
+        fs.rmSync(fx.out, { recursive: true, force: true });
+        fs.mkdirSync(fx.out, { recursive: true });
+        fs.writeFileSync(path.join(fx.out, 'keep.txt'), 'previous build');
+        const data = JSON.parse(original);
+        change(data.apps.find((a) => a.links.download).links.download);
+        fs.writeFileSync(dataFile, JSON.stringify(data));
+        const r = spawnSync(process.execPath, ['build.mjs'], { cwd: fx.dir, encoding: 'utf8', env: { ...process.env, SITE_URL: 'https://example.invalid', OUT_DIR: fx.out } });
+        const kept = fs.existsSync(fx.out) && fs.readdirSync(fx.out).join(',') === 'keep.txt' && fs.readFileSync(path.join(fx.out, 'keep.txt'), 'utf8') === 'previous build';
+        if (r.status === 0 || !kept || !String(r.stderr).includes('download file:')) staleAccepted.push(label);
+      }
+      if (staleAccepted.length) fail('download file check did not stop for: ' + staleAccepted.join('; '));
+      else ok('download file: ' + stale.length + ' missing, mismatched or stale cases stop the build before the output directory is touched');
+
       if (accepted.length) fail('download details validation accepted or did not stop for: ' + accepted.join('; '));
       else if (failed === db) ok('download size and sha256: ' + count + ' invalid values stop the build before the output directory is touched');
     } finally { rmDir(fx.dir); }

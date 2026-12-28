@@ -72,14 +72,16 @@ renders them. Turning either one on needs release-review approval (including the
 downloads) and a build change. Unlisted app URLs never go in this repo.
 
 Under the Download button, each app page with an APK shows a short download line and a collapsed "How to install"
-section. `links.download` accepts two optional fields:
+section. `links.download` accepts these additional fields:
 
 - `size`: the file size in bytes, a positive integer (shown rounded, using decimal units: 1 MB = 1,000,000 bytes).
 - `sha256`: the file's SHA-256 checksum, exactly 64 lowercase hex characters. It appears inside "How to install".
+- `file`: required when `size` or `sha256` is set. It must exactly equal the APK filename at the end of `links.download.url` (for example `App-v1.0.0.apk`).
 
-Download the exact file at `links.download.url` and compute both values from it. When the download changes, update both
-fields or remove them so the page does not show details for an old file. A missing field is simply not shown. The build
-stops on an invalid value before writing anything. Do not commit APK files.
+Download the exact file at `links.download.url` and compute both values from it. When the download changes, update `size`,
+`sha256` and `file` together, or remove them, so the page does not show details for an old file. A missing `size` or
+`sha256` is simply not shown. The build stops before writing anything if a value is invalid, or if `file` is missing or
+does not match the download URL while either metadata field is set. Do not commit APK files.
 
 ## Release notes
 See `CHANGELOG.md`.

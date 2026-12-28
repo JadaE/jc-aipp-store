@@ -37,6 +37,11 @@ const known = (v) => v && v !== 'Unknown';
     if (download && typeof download === 'object') {
       if (Object.hasOwn(download, 'size') && (!Number.isSafeInteger(download.size) || download.size <= 0)) throw new Error('unsafe ' + a.id + ' download size: expected a positive integer number of bytes');
       if (Object.hasOwn(download, 'sha256') && (typeof download.sha256 !== 'string' || download.sha256.length !== 64 || !/^[0-9a-f]{64}$/.test(download.sha256))) throw new Error('unsafe ' + a.id + ' download sha256: expected 64 lowercase hex characters');
+      if (Object.hasOwn(download, 'size') || Object.hasOwn(download, 'sha256')) {
+        safeHttps(download.url, a.id + ' download url');
+        const basename = new URL(download.url).pathname.split('/').pop();
+        if (typeof download.file !== 'string' || !download.file || download.file !== basename) throw new Error('unsafe ' + a.id + ' download file: must match the filename in the download URL; update or remove size and sha256 when the download changes');
+      }
     }
   }
 }
