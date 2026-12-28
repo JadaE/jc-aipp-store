@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node build.mjs && node test.mjs && node test-submissions.mjs",
+    "test": "node build.mjs && node test.mjs && node test-submissions-schema.mjs && node test-submissions-batch.mjs && node test-submissions-cleanup.mjs && node test-submissions-review.mjs && node test-ux.mjs",
+    "check:freshness": "node tools/check-freshness.mjs",
     "previews": "node build.mjs && node tools/previews.mjs",
     "batch:dry": "node tools/submissions-batch.mjs --dry-run",
     "review": "node tools/review.mjs",

@@ -31,7 +31,7 @@
     "stateFile": "OPTIONAL: a path outside the repo (default: ~/.aipp-store/submissions-state.json)",
     "privateTerms": [],
     "privateTermsNote": "Put private names and terms to block (family words, real usernames, league or pet names) in config.local.json only, never here.",
-    "frontOfficeEmailNote": "Public mailto target for Request an edit links. While \"TBD\" (or not a valid address), app pages show the app ID and a \"coming soon\" note instead of a link.",
+    "frontOfficeEmailNote": "Public mailto target for Request an edit links. While \"TBD\" (or not a valid address), the App ID still shows in Details and the edit panel is hidden unless data/site.json showPlaceholderPanels is true.",
     "reservedContacts": {
       "JCA-0001": "SET IN config.local.json ONLY"
     },
